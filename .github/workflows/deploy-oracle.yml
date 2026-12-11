@@ -1,0 +1,51 @@
+name: Deploy to Oracle
+
+on:
+  workflow_dispatch:
+    inputs:
+      rebuild_container:
+        description: 'Rebuild container image (slower, needed after agent-runner changes)'
+        required: false
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to Oracle server
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.ORACLE_SSH_HOST }}
+          username: ${{ secrets.ORACLE_SSH_USER }}
+          key: ${{ secrets.ORACLE_SSH_KEY }}
+          port: ${{ secrets.ORACLE_SSH_PORT || 22 }}
+          script_stop: true
+          script: |
+            set -e
+            cd ~/nanoclaw
+
+            echo "==> Pulling latest code..."
+            git pull
+
+            if [ "${{ github.event.inputs.rebuild_container }}" = "true" ]; then
+              echo "==> Rebuilding container image..."
+              ./container/build.sh
+            fi
+
+            echo "==> Restarting nanoclaw service..."
+            if command -v systemctl &>/dev/null && systemctl --user is-enabled nanoclaw &>/dev/null; then
+              systemctl --user restart nanoclaw
+              sleep 3
+              systemctl --user status nanoclaw --no-pager | tail -5
+            elif command -v launchctl &>/dev/null; then
+              launchctl kickstart -k "gui/$(id -u)/com.nanoclaw"
+            else
+              echo "ERROR: Cannot find service manager (systemd or launchd)"
+              exit 1
+            fi
+
+            echo "==> Done. Agents should wake on next message."
